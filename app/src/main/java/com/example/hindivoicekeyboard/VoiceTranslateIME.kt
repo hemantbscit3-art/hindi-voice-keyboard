@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -160,7 +161,15 @@ class VoiceTranslateIME : InputMethodService() {
     private fun translateAndType(hindi: String) {
         setStatus("Translate ho raha hai...")
         Thread {
-            val online = try { translateOnline(hindi) } catch (e: Exception) { null }
+            val apiKey = getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("api_key", "").orEmpty().trim()
+            var online: String? = null
+            if (apiKey.isNotEmpty()) {
+                online = try { translateWithClaude(hindi, apiKey) } catch (e: Exception) { null }
+            }
+            if (online.isNullOrBlank()) {
+                online = try { translateOnline(hindi) } catch (e: Exception) { null }
+            }
             handler.post {
                 if (!online.isNullOrBlank()) {
                     typeResult(online, hindi)
@@ -169,6 +178,38 @@ class VoiceTranslateIME : InputMethodService() {
                 }
             }
         }.start()
+    }
+
+    /** Claude: natural, grammatically correct English (also fixes speech-recognition slips). */
+    private fun translateWithClaude(hindi: String, apiKey: String): String? {
+        val system = "The user dictated the following text by voice in Hindi (it may be mixed with " +
+            "English words and may contain speech-recognition mistakes). Write what they meant as " +
+            "natural, grammatically correct English, keeping the meaning and tone. " +
+            "Reply with ONLY the English text: no quotes, no notes, no explanation."
+        val payload = JSONObject()
+            .put("model", "claude-haiku-5-5")
+            .put("max_tokens", 400)
+            .put("system", system)
+            .put(
+                "messages",
+                JSONArray().put(JSONObject().put("role", "user").put("content", hindi))
+            )
+        val conn = URL("https://api.anthropic.com/v1/messages")
+            .openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 8000
+        conn.readTimeout = 20000
+        conn.doOutput = true
+        conn.setRequestProperty("content-type", "application/json")
+        conn.setRequestProperty("x-api-key", apiKey)
+        conn.setRequestProperty("anthropic-version", "2023-06-01")
+        return try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            JSONObject(body).getJSONArray("content").getJSONObject(0).getString("text").trim()
+        } finally {
+            conn.disconnect()
+        }
     }
 
     /** Google's online translator: much better English than the offline model. */

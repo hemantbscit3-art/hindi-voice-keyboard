@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -46,6 +48,25 @@ class MainActivity : Activity() {
             setOnClickListener {
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
                     .showInputMethodPicker()
+            }
+        })
+
+        root.addView(TextView(this).apply {
+            text = "\nPerfect English ke liye Claude API key daalein (console.anthropic.com se):"
+            textSize = 14f
+        })
+        val keyBox = EditText(this).apply {
+            hint = "sk-ant-..."
+            setSingleLine()
+            setText(getSharedPreferences("settings", MODE_PRIVATE).getString("api_key", ""))
+        }
+        root.addView(keyBox)
+        root.addView(Button(this).apply {
+            text = "Key save karein"
+            setOnClickListener {
+                getSharedPreferences("settings", MODE_PRIVATE)
+                    .edit().putString("api_key", keyBox.text.toString().trim()).apply()
+                Toast.makeText(this@MainActivity, "Saved", Toast.LENGTH_SHORT).show()
             }
         })
 
