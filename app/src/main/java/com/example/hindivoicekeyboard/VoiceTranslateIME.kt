@@ -5,6 +5,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -31,6 +37,7 @@ class VoiceTranslateIME : InputMethodService() {
     private var micButton: Button? = null
     private var listening = false
     private var modelReady = false
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -151,19 +158,56 @@ class VoiceTranslateIME : InputMethodService() {
     }
 
     private fun translateAndType(hindi: String) {
+        setStatus("Translate ho raha hai...")
+        Thread {
+            val online = try { translateOnline(hindi) } catch (e: Exception) { null }
+            handler.post {
+                if (!online.isNullOrBlank()) {
+                    typeResult(online, hindi)
+                } else {
+                    translateOffline(hindi)
+                }
+            }
+        }.start()
+    }
+
+    /** Google's online translator: much better English than the offline model. */
+    private fun translateOnline(hindi: String): String? {
+        val q = URLEncoder.encode(hindi, "UTF-8")
+        val url = URL(
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hi&tl=en&dt=t&q=$q"
+        )
+        val conn = url.openConnection() as HttpURLConnection
+        conn.connectTimeout = 5000
+        conn.readTimeout = 8000
+        return try {
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val segments = JSONArray(body).getJSONArray(0)
+            val sb = StringBuilder()
+            for (i in 0 until segments.length()) {
+                sb.append(segments.getJSONArray(i).getString(0))
+            }
+            sb.toString().trim()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun translateOffline(hindi: String) {
         if (!modelReady) {
-            setStatus("Translation model load ho raha hai, thodi der baad try karein.")
+            setStatus("Internet nahi hai aur offline model abhi load nahi hua.")
             return
         }
-        setStatus("Translate ho raha hai...")
         translator?.translate(hindi)
-            ?.addOnSuccessListener { english ->
-                currentInputConnection?.commitText("$english ", 1)
-                setStatus("Ho gaya ✓  ($hindi)")
-            }
+            ?.addOnSuccessListener { english -> typeResult(english, hindi) }
             ?.addOnFailureListener {
                 setStatus("Translate nahi ho paya. Dobara try karein.")
             }
+    }
+
+    private fun typeResult(english: String, hindi: String) {
+        currentInputConnection?.commitText("$english ", 1)
+        setStatus("Ho gaya ✓  ($hindi)")
     }
 
     private fun setStatus(text: String) {
